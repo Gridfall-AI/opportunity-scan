@@ -50,6 +50,8 @@ The response carries `totalRecords` and `opportunitiesData[]`. Fields kept on th
 
 `description` is a URL, not the notice text. `./scan contracts --enrich` fetches that URL with the same key. That is a second metered request per notice. The client merges query parameters onto a URL that already has a query string, because appending a second `?` makes the gateway return an empty 404.
 
+The key is attached only when the URL is `https` and its host is `api.sam.gov` or a host named by `sam_base` or `sam_base_candidates`. `fetch_description` checks the description link before the request, and every SAM.gov call checks again. A redirect is followed only when the new host is on that same list. Network errors print the URL with the key value replaced.
+
 The API returns the notice type as a name such as "Solicitation". `oppscan/sources/sam_opps.py` maps that name back to the single-letter code above. Stored contract ids look like `contract:{noticeId}`.
 
 ### Key failures

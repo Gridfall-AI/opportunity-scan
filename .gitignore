@@ -1,10 +1,19 @@
 .env
+.env.*
+!.env.example
+*.env
 __pycache__/
 *.py[cod]
 .venv/
 
-# Filled-in profile and local research state stay off a public tree.
+# Filled-in profile, its backups, and local research state stay off a public tree.
 config/profile.toml
+config/profile.toml.*
+config/*.bak
+config/*.save
+config/*.orig
+config/*.swp
+config/*~
 data/*
 !data/.gitkeep
 reports/*

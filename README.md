@@ -48,7 +48,7 @@ On SAM.gov, `--enrich` fetches the notice text. The search field named `descript
 
 ## Key and budget
 
-Resolution order: `--api-key`, then `$SAM_API_KEY`, then `.env`, then Azure Key Vault when both `SAM_KEYVAULT_NAME` and `SAM_KEYVAULT_SECRET` are set. The key is added to the SAM.gov request and left out of the cache key. Status prints a shortened form, first four and last four characters.
+Resolution order: `--api-key`, then `$SAM_API_KEY`, then `.env`, then Azure Key Vault when both `SAM_KEYVAULT_NAME` and `SAM_KEYVAULT_SECRET` are set. The key is added to the SAM.gov request and left out of the cache key. Status prints a shortened form, first four and last four characters. Error text has the key removed. The key is sent only to an `https` host named by `sam_base` or `sam_base_candidates`, and `api.sam.gov` is always allowed. A description link on any other host is refused before the request.
 
 SAM.gov documents a daily allowance that depends on the account role: 10 requests for a personal key, 1,000 with an entity role, and 10,000 for a system account. The API does not return the allowance in a header. The example sets `sam_daily_requests` to 10. Raise it only to the allowance on the key you hold. A response of HTTP 429 stops the run. Grants.gov does not use this key; `grants_daily_requests` is a local cap.
 
@@ -60,8 +60,8 @@ An empty HTTP 404 from SAM.gov usually means the key is missing or not yet activ
 
 | Path | Why |
 |---|---|
-| `config/profile.toml` | Your organization, NAICS, themes, and weights |
-| `.env` | The API key |
+| `config/profile.toml` and its backups | Your organization, NAICS, themes, and weights |
+| `.env`, `.env.*`, `*.env` | The API key |
 | `data/` | Cache, budget meter, scored records, decisions |
 | `reports/` | Generated rankings |
 

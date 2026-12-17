@@ -15,13 +15,101 @@ import urllib.request
 
 from .store import Store
 
+# Query names whose values are credentials. Error text keeps the name and
+# drops the value.
+_KEY_PARAMS = {"api_key", "api-key", "apikey"}
+
+
+def sam_hosts(profile) -> set[str]:
+    """Hosts the profile already trusts for SAM.gov, plus the public API host."""
+    hosts = {"api.sam.gov"}
+    bases = [profile.api.get("sam_base")]
+    bases.extend(profile.api.get("sam_base_candidates") or [])
+    for base in bases:
+        if not base:
+            continue
+        host = urllib.parse.urlsplit(str(base)).hostname
+        if host:
+            hosts.add(host.lower())
+    return hosts
+
+
+def _key_values(url: str) -> list[str]:
+    values = []
+    query = urllib.parse.urlsplit(url).query
+    for name, value in urllib.parse.parse_qsl(query, keep_blank_values=True):
+        if name.lower() in _KEY_PARAMS and value:
+            values.append(value)
+    return values
+
+
+def _scrub(text: str, secrets: list[str]) -> str:
+    for secret in secrets:
+        if not secret:
+            continue
+        for variant in (secret, urllib.parse.quote(secret, safe=""), urllib.parse.quote_plus(secret)):
+            if variant:
+                text = text.replace(variant, "REDACTED")
+    return text
+
+
+def redact_url(url: str) -> str:
+    parts = urllib.parse.urlsplit(url)
+    if not parts.query:
+        return url
+    cleaned = []
+    changed = False
+    for name, value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
+        if name.lower() in _KEY_PARAMS:
+            cleaned.append((name, "REDACTED"))
+            changed = True
+        else:
+            cleaned.append((name, value))
+    if not changed:
+        return url
+    query = urllib.parse.urlencode(cleaned)
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
+
 
 class HttpError(RuntimeError):
-    def __init__(self, status: int, url: str, body: str = ""):
+    def __init__(self, status: int, url: str, body: str = "", *, secret: str | None = None):
+        secrets = _key_values(url)
+        if secret:
+            secrets.append(secret)
         self.status = status
-        self.url = url
-        self.body = body
-        super().__init__(f"HTTP {status} for {url}: {body[:200]}")
+        self.url = redact_url(url)
+        self.body = _scrub(body or "", secrets)
+        message = _scrub(f"HTTP {status} for {self.url}: {self.body[:200]}", secrets)
+        super().__init__(message)
+
+
+def require_sam_destination(url: str, profile) -> None:
+    """Attach the SAM.gov key only to an https host the profile already names."""
+    parts = urllib.parse.urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if (
+        parts.scheme != "https"
+        or parts.username
+        or parts.password
+        or not host
+        or host not in sam_hosts(profile)
+    ):
+        raise HttpError(0, url, "refusing to send the SAM.gov API key to this destination")
+
+
+class _PinnedRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only when the new URL is also an allowed SAM host."""
+
+    def __init__(self, hosts: set[str]):
+        super().__init__()
+        self.hosts = hosts
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parts = urllib.parse.urlsplit(newurl)
+        host = (parts.hostname or "").lower()
+        if parts.scheme != "https" or parts.username or parts.password or host not in self.hosts:
+            raise HttpError(code, newurl, "refusing to follow a redirect with the SAM.gov API key")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 class Client:
@@ -38,7 +126,8 @@ class Client:
         self.ttl = float(profile.budget.get("cache_ttl_hours", 72))
 
     def _raw(self, method: str, url: str, *, params: dict | None = None,
-             body: dict | None = None, user_agent: str | None = None) -> tuple[int, str]:
+             body: dict | None = None, user_agent: str | None = None,
+             allowed_hosts: set[str] | None = None) -> tuple[int, str]:
         if params:
             # A description field may already be a full URL with a query string.
             # Appending "?" to that URL makes a second question mark and the
@@ -51,12 +140,18 @@ class Client:
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            if allowed_hosts is None:
+                response = urllib.request.urlopen(req, timeout=self.timeout)
+            else:
+                opener = urllib.request.build_opener(_PinnedRedirect(allowed_hosts))
+                response = opener.open(req, timeout=self.timeout)
+            with response as resp:
                 return resp.status, resp.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as exc:
             return exc.code, exc.read().decode("utf-8", "replace")
         except urllib.error.URLError as exc:
-            raise HttpError(0, url, str(exc.reason)) from exc
+            # Drop the cause. Its text can repeat the URL, and that URL holds the key.
+            raise HttpError(0, url, str(exc.reason)) from None
 
     def fetch(self, source: str, url: str, *, params: dict | None = None,
               body: dict | None = None, method: str = "GET",
@@ -74,20 +169,25 @@ class Client:
                     print(f"  cache hit  {source}  {url}")
                 return json.loads(hit["body"])
 
+        allowed_hosts = None
+        if source == "sam":
+            if not self.api_key:
+                raise HttpError(0, url, "no SAM.gov API key configured — run './scan status'")
+            require_sam_destination(url, self.profile)
+            allowed_hosts = sam_hosts(self.profile)
+
         if meter:
             limit = int(self.profile.budget.get(f"{source}_daily_requests", 10))
             self.store.spend(source, limit)
 
         send_params = dict(params or {})
         if source == "sam":
-            if not self.api_key:
-                raise HttpError(0, url, "no SAM.gov API key configured — run './scan status'")
             send_params["api_key"] = self.api_key
 
         last: tuple[int, str] = (0, "")
         for attempt in range(retries + 1):
             status, text = self._raw(method, url, params=send_params, body=body,
-                                      user_agent=user_agent)
+                                      user_agent=user_agent, allowed_hosts=allowed_hosts)
             last = (status, text)
             if status == 200:
                 self.store.cache_put(key, source, url, status, text)
@@ -103,12 +203,15 @@ class Client:
             break
 
         status, text = last
+        secret = self.api_key if source == "sam" else None
         if status == 429:
-            raise HttpError(status, url, "rate limited — the daily allowance is likely exhausted")
+            raise HttpError(status, url, "rate limited — the daily allowance is likely exhausted",
+                            secret=secret)
         if status == 404 and source == "sam":
             raise HttpError(
                 status, url,
                 "empty 404 from the SAM.gov gateway. A missing or invalid api_key "
                 "fails closed this way. Check the key, then run './scan doctor'.",
+                secret=secret,
             )
-        raise HttpError(status, url, text)
+        raise HttpError(status, url, text, secret=secret)

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+from ..client import require_sam_destination
+
 SEARCH_PATH = "/opportunities/v2/search"
 
 # The API returns human-readable notice types. Profiles score by the
@@ -60,7 +62,12 @@ def search(client, *, days: int = 30, ncode: str | None = None,
 
 
 def fetch_description(client, description_url: str) -> str:
-    """The search field named description is a URL, not the notice text."""
+    """The search field named description is a URL, not the notice text.
+
+    The key is attached only after the URL's host matches a SAM host named
+    in the profile. The client enforces the same rule on every SAM request.
+    """
+    require_sam_destination(description_url, client.profile)
     payload = client.fetch("sam", description_url, meter=True)
     if isinstance(payload, dict):
         return payload.get("description") or payload.get("body") or ""
