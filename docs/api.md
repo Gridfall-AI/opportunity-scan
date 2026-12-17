@@ -48,7 +48,7 @@ Notice-type codes the profile can weight:
 
 The response carries `totalRecords` and `opportunitiesData[]`. Fields kept on the local record include `noticeId`, title, solicitation number, posted date, response deadline, NAICS, set-aside, organization path, place of performance, points of contact, `uiLink`, resource links, and `description`.
 
-`description` is a URL, not the notice text. `./scan contracts --enrich` fetches that URL with the same key. That is a second metered request per notice. The client merges query parameters onto a URL that already has a query string, because appending a second `?` makes the gateway return an empty 404.
+`description` is a URL, not the notice text. `./scan contracts --enrich` fetches that URL with the same key. That is a second metered request per notice. The client merges parameters into the query component. A `#fragment` on the description URL stays a fragment, and the key is never appended after it.
 
 The key is attached only when the URL is `https` and its host is `api.sam.gov` or a host named by `sam_base` or `sam_base_candidates`. `fetch_description` checks the description link before the request, and every SAM.gov call checks again. A redirect is followed only when the new host is on that same list. Network errors print the URL with the key value replaced.
 

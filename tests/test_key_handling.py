@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -85,6 +86,32 @@ class KeyHandlingTest(unittest.TestCase):
         visible = f"{caught.exception} {caught.exception.url} {caught.exception.body}"
         self.assertNotIn(SECRET, visible)
         self.assertIn("refusing", str(caught.exception))
+
+    def test_fragment_does_not_capture_the_key(self):
+        profile = _profile()
+        malformed = f"https://api.sam.gov/x?noticeid=abc#summary&api_key={SECRET}"
+        leaked = HttpError(0, malformed, malformed)
+        self.assertNotIn(SECRET, f"{leaked} {leaked.url} {leaked.body}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / "sam.db")
+            try:
+                client = Client(profile, store, api_key=SECRET)
+                with self.assertRaises(HttpError) as caught:
+                    client._raw(
+                        "GET",
+                        "https://127.0.0.1:9/noticedesc?noticeid=abc#summary",
+                        params={"api_key": SECRET},
+                        allowed_hosts={"127.0.0.1"},
+                    )
+            finally:
+                store.close()
+        visible = f"{caught.exception} {caught.exception.url} {caught.exception.body}"
+        self.assertNotIn(SECRET, visible)
+        parts = urllib.parse.urlsplit(caught.exception.url)
+        self.assertEqual(parts.fragment, "summary")
+        self.assertIn("api_key=REDACTED", parts.query)
+        self.assertNotIn("api_key", parts.fragment)
 
     def test_redirect_off_host_is_refused(self):
         handler = _PinnedRedirect({"api.sam.gov"})

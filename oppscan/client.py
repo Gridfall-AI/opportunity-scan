@@ -34,13 +34,43 @@ def sam_hosts(profile) -> set[str]:
     return hosts
 
 
-def _key_values(url: str) -> list[str]:
+def _secret_pairs(text: str) -> tuple[list[tuple[str, str]], list[str], bool]:
+    cleaned = []
     values = []
-    query = urllib.parse.urlsplit(url).query
-    for name, value in urllib.parse.parse_qsl(query, keep_blank_values=True):
-        if name.lower() in _KEY_PARAMS and value:
-            values.append(value)
+    changed = False
+    for name, value in urllib.parse.parse_qsl(text, keep_blank_values=True):
+        if name.lower() in _KEY_PARAMS:
+            cleaned.append((name, "REDACTED"))
+            if value:
+                values.append(value)
+            changed = True
+        else:
+            cleaned.append((name, value))
+    return cleaned, values, changed
+
+
+def _key_values(url: str) -> list[str]:
+    """Key values in the query or the fragment.
+
+    A fragment such as #summary sits in the middle of a naively concatenated
+    URL, so api_key can land after the # and never appear in the query.
+    """
+    parts = urllib.parse.urlsplit(url)
+    values = []
+    for component in (parts.query, parts.fragment):
+        _, found, _ = _secret_pairs(component)
+        values.extend(found)
     return values
+
+
+def _with_params(url: str, params: dict) -> str:
+    """Add query parameters without disturbing a fragment."""
+    parts = urllib.parse.urlsplit(url)
+    pairs = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    for name, value in params.items():
+        pairs.append((str(name), "" if value is None else str(value)))
+    query = urllib.parse.urlencode(pairs)
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
 
 
 def _scrub(text: str, secrets: list[str]) -> str:
@@ -55,20 +85,16 @@ def _scrub(text: str, secrets: list[str]) -> str:
 
 def redact_url(url: str) -> str:
     parts = urllib.parse.urlsplit(url)
-    if not parts.query:
+    query_pairs, _, query_changed = _secret_pairs(parts.query)
+    _, _, fragment_changed = _secret_pairs(parts.fragment)
+    if not query_changed and not fragment_changed:
         return url
-    cleaned = []
-    changed = False
-    for name, value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
-        if name.lower() in _KEY_PARAMS:
-            cleaned.append((name, "REDACTED"))
-            changed = True
-        else:
-            cleaned.append((name, value))
-    if not changed:
-        return url
-    query = urllib.parse.urlencode(cleaned)
-    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
+    query = urllib.parse.urlencode(query_pairs) if query_changed else parts.query
+    fragment = parts.fragment
+    if fragment_changed:
+        fragment_pairs, _, _ = _secret_pairs(parts.fragment)
+        fragment = urllib.parse.urlencode(fragment_pairs)
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, query, fragment))
 
 
 class HttpError(RuntimeError):
@@ -129,11 +155,10 @@ class Client:
              body: dict | None = None, user_agent: str | None = None,
              allowed_hosts: set[str] | None = None) -> tuple[int, str]:
         if params:
-            # A description field may already be a full URL with a query string.
-            # Appending "?" to that URL makes a second question mark and the
-            # gateway answers with an empty 404.
-            sep = "&" if urllib.parse.urlparse(url).query else "?"
-            url = f"{url}{sep}{urllib.parse.urlencode(params)}"
+            # Merge into the query. Concatenating onto the raw string puts the
+            # key after a #fragment, which both mis-addresses the request and
+            # leaves the key outside the query redaction.
+            url = _with_params(url, params)
         data = json.dumps(body).encode() if body is not None else None
         headers = {"User-Agent": user_agent or self.user_agent, "Accept": "application/json"}
         if data:
