@@ -1,0 +1,11 @@
+.env
+__pycache__/
+*.py[cod]
+.venv/
+
+# Filled-in profile and local research state stay off a public tree.
+config/profile.toml
+data/*
+!data/.gitkeep
+reports/*
+!reports/.gitkeep

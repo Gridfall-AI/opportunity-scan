@@ -1,0 +1,138 @@
+# Example scoring profile.
+#
+# Copy this file to config/profile.toml and replace the placeholders before
+# you treat a score as a decision. config/profile.toml is gitignored.
+#
+# Every weight is a local judgement. After an edit, run ./scan rescore.
+# Rescoring reads the database and does not call an API.
+
+[entity]
+legal_name = "Example Organization"
+naics_primary = ""
+naics = []
+psc = []
+
+[api]
+sam_base = "https://api.sam.gov"
+sam_base_candidates = ["https://api.sam.gov", "https://api.sam.gov/prod"]
+grants_base = "https://api.grants.gov/v1/api"
+user_agent = "opportunity-scan/0.1"
+timeout_seconds = 45
+
+[budget]
+# SAM.gov publishes a daily request allowance for the key's account role.
+# This example uses the public personal-account floor so a first run stays
+# inside the smallest published allowance. Set the number to the allowance
+# on the key you actually hold. HTTP 429 is the server's own stop.
+sam_daily_requests = 10
+# Grants.gov search does not use the SAM.gov key. This cap is local politeness.
+grants_daily_requests = 100
+cache_ttl_hours = 72
+# Each SAM.gov description fetch spends one request. Keep this small.
+enrich_max = 5
+grants_enrich_max = 20
+
+[verdict]
+pursue = 70
+watch = 45
+
+[weights]
+naics_primary = 25
+naics_secondary = 15
+psc_match = 8
+theme_cap = 40
+agency_cap = 10
+grants_rd_category = 6
+grants_direct_applicant = 4
+theme_bonus_3 = 8
+theme_bonus_5 = 14
+# A record with no configured theme cannot rise above this score.
+no_theme_ceiling = 35
+
+# Placeholder themes. Replace the names and patterns with the terms you care about.
+[[themes]]
+name = "software"
+weight = 10
+patterns = ["\\bsoftware\\b", "application development"]
+
+[[themes]]
+name = "research"
+weight = 8
+patterns = ["\\bresearch\\b", "\\bstudy\\b"]
+
+[agencies]
+"example agency" = 5
+
+[notice_types]
+r = 8    # Sources Sought
+p = 6    # Presolicitation
+k = 4    # Combined Synopsis/Solicitation
+o = 4    # Solicitation
+s = 2    # Special Notice
+i = 4    # Intent to Bundle
+a = 0    # Award Notice
+u = 0    # Justification
+g = -10  # Sale of Surplus Property
+
+# The example treats total and partial small-business set-asides as eligible.
+# Delete a code from the ineligible table when the organization holds that certification.
+[setasides.eligible]
+SBA = 10
+SBP = 8
+
+[setasides.ineligible]
+"8A" = "8(a) set-aside"
+"8AN" = "8(a) sole source"
+"HZC" = "HUBZone set-aside"
+"HZS" = "HUBZone sole source"
+"SDVOSBC" = "service-disabled veteran-owned set-aside"
+"SDVOSBS" = "service-disabled veteran-owned sole source"
+"WOSB" = "women-owned small business set-aside"
+"WOSBSS" = "women-owned small business sole source"
+"EDWOSB" = "economically disadvantaged women-owned set-aside"
+"EDWOSBSS" = "economically disadvantaged women-owned sole source"
+"VSA" = "veteran-owned set-aside"
+"VSS" = "veteran-owned sole source"
+"IEE" = "Indian Economic Enterprise"
+"ISBEE" = "Indian Small Business Economic Enterprise"
+"BI" = "Buy Indian"
+
+[[disqualifiers]]
+name = "commodity-title"
+reason = "the title names a commodity purchase outside this example profile"
+scope = "title"
+patterns = ["\\bjanitorial\\b", "\\bcustodial\\b"]
+
+[[frictions]]
+name = "past-performance"
+penalty = 8
+note = "The notice asks for prior comparable work. That adds cost. It does not remove the record."
+patterns = ["past performance"]
+
+[[frictions]]
+name = "clearance"
+penalty = 10
+note = "The notice asks for a clearance. That adds lead time. It does not remove the record."
+patterns = ["security clearance"]
+
+[grants]
+# Applicant-type ids are the public Grants.gov codes.
+# 23 small business, 99 unrestricted, 25 other.
+direct_applicant_types = ["23", "99", "25"]
+# Government, nonprofit, and higher-education applicant types.
+partner_applicant_types = ["00", "01", "02", "04", "05", "06", "07", "08", "11", "12", "13", "20"]
+funding_categories = ""
+eligibilities = ""
+# Leave both sweeps off until the filters above are filled in.
+# An empty-keyword sweep would page through a large public corpus.
+lane_sweep = false
+lane_max = 100
+partner_sweep = false
+partner_categories = ""
+partner_eligibilities = ""
+partner_max = 50
+default_keywords = ["software"]
+
+[contracts]
+default_ptypes = ["r", "p", "k", "o"]
+default_titles = ["software"]
